@@ -1,7 +1,8 @@
 """
 Load one ALCOA scraping run into Snowflake.
 
-Step 4b: run record + books, in one transaction, after an integrity check.
+Step 4c: run record + books + rejected rows, in one transaction,
+after an integrity check.
 
 Usage:  python3 load_to_snowflake.py runs/20261117T215507Z
 """
@@ -90,6 +91,18 @@ def load_books(cur, rows: list[dict]) -> int:
     return len(params)
 
 
+def load_rejected(cur, rows: list[dict]) -> int:
+    """Rejected rows are stored exactly as written: every value stays text (Original)."""
+    if not rows:            # a clean run has a header-only rejected.csv
+        return 0
+    columns = BOOK_COLUMNS + ["rejection_reason"]
+    column_sql = ", ".join(c.upper() for c in columns)
+    placeholders = ", ".join(["%s"] * len(columns))
+    sql = f"INSERT INTO BOOKS_REJECTED ({column_sql}) VALUES ({placeholders})"
+    cur.executemany(sql, [tuple(row[c] for c in columns) for row in rows])
+    return len(rows)
+
+
 def main(run_dir: Path) -> int:
     manifest_text = (run_dir / "manifest.json").read_text(encoding="utf-8")
     manifest = json.loads(manifest_text)
@@ -113,6 +126,12 @@ def main(run_dir: Path) -> int:
               f"manifest says {manifest['records_accepted']}")
         return 1
 
+    rejected = read_csv(run_dir / "rejected.csv")
+    if len(rejected) != manifest["records_rejected"]:
+        print(f"REFUSING TO LOAD {run_id}: rejected.csv has {len(rejected)} rows, "
+              f"manifest says {manifest['records_rejected']}")
+        return 1
+
     # 2. Load everything in ONE transaction
     conn = snowflake.connector.connect(connection_name="alcoa_loader", autocommit=False)
     cur = conn.cursor()
@@ -124,9 +143,11 @@ def main(run_dir: Path) -> int:
 
         load_run_record(cur, manifest, manifest_text)
         n_books = load_books(cur, books)
+        n_rejected = load_rejected(cur, rejected)
 
         conn.commit()   # everything becomes visible at once
-        print(f"Loaded run {run_id}: run record + {n_books} books (committed)")
+        print(f"Loaded run {run_id}: run record + {n_books} books "
+              f"+ {n_rejected} rejected (committed)")
     except Exception:
         conn.rollback()  # undo everything from this run
         print(f"Load of {run_id} FAILED - rolled back, nothing was saved.")
