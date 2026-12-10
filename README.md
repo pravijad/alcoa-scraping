@@ -169,6 +169,8 @@ For every run, the view compares the warehouse with the manifest: accepted and r
 
 `verify_run.py` trusts the local manifest. If someone changes a price in `books.csv` and writes the file's new hash into `manifest.json`, it still reports the run as verified. `verify_against_snowflake.py` trusts the copy in Snowflake instead:
 
+![Same attack, two verifiers: verify_run.py is fooled, verify_against_snowflake.py catches it](docs/verifier_comparison.png)
+
 ```bash
 python3 verify_against_snowflake.py runs/20261117T215507Z
 ```
